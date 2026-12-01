@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>경복궁 문화유산 탐방 앱 - 확장 과제 완성</title>
+
+  <!-- jQuery Mobile 1.4.5 CSS -->
+  <link rel="stylesheet" href="https://code.jquery.com/mobile/1.4.5/jquery.mobile-1.4.5.min.css">
+  <link rel="stylesheet" href="style.css">
+
+  <!-- jQuery 1.11.1 → jQuery Mobile 1.4.5 순서로 로드 -->
+  <script src="https://code.jquery.com/jquery-1.11.1.min.js"></script>
+  <script src="https://code.jquery.com/mobile/1.4.5/jquery.mobile-1.4.5.min.js"></script>
+
+  <script>
+    (function ($) {
+      // 페이지 안의 audio, video, 유튜브 iframe을 모두 일시정지
+      function pauseMedia($scope) {
+        $scope.find("audio, video").each(function () {
+          try { this.pause(); } catch (e) {}
+        });
+        $scope.find("iframe[data-youtube]").each(function () {
+          if (this.contentWindow) {
+            this.contentWindow.postMessage(
+              JSON.stringify({ event: "command", func: "pauseVideo", args: [] }), "*"
+            );
+          }
+        });
+      }
+
+      // 페이지가 숨겨지기 직전, 떠나는 페이지의 미디어를 정지
+      $(document).on("pagecontainerbeforehide", function (event, ui) {
+        var $leaving = (ui && ui.prevPage && ui.prevPage.length)
+          ? ui.prevPage
+          : $(":mobile-pagecontainer").pagecontainer("getActivePage");
+        if ($leaving && $leaving.length) { pauseMedia($leaving); }
+      });
+
+      // 새 미디어를 재생하면 다른 audio/video는 멈춤
+      document.addEventListener("play", function (event) {
+        $("audio, video").not(event.target).each(function () { this.pause(); });
+      }, true);
+    })(jQuery);
+
+    // ---------- 갤러리: 팝업 열기 + 확장 A(실시간 검색 필터) ----------
+    (function ($) {
+      $(document).on("click", "#gallery .gallery-item", function (event) {
+        event.preventDefault();
+        var $item = $(this);
+        var $popup = $("#photoPopup");
+        var $img = $popup.find(".popup-img");
+
+        $img.off("load.gallery").on("load.gallery", function () {
+          if ($popup.parent().hasClass("ui-popup-active")) {
+            $popup.popup("reposition", { positionTo: "window" });
+          }
+        });
+        $img.attr({
+          src: $item.attr("href"),
+          alt: $item.data("name") + " 원본 이미지"
+        });
+        $popup.find(".popup-caption").text($item.data("caption"));
+        $popup.popup("open");
+      });
+
+      $(document).on("popupbeforeposition", "#photoPopup", function () {
+        var maxH = $(window).height() - 170;
+        var maxW = $(window).width() - 50;
+        $(this).find(".popup-img").css({ "max-height": maxH, "max-width": maxW });
+      });
+
+      $(document).on("popupafterclose", "#photoPopup", function () {
+        $(this).find(".popup-img").removeAttr("src");
+      });
+
+      // [확장 A] 경복궁 사진 이름 실시간 검색 필터 (키워드가 없으면 전체 표시)
+      $(document).on("input change keyup", "#gallerySearch", function () {
+        var keyword = $.trim($(this).val()).toLowerCase();
+        var visibleCount = 0;
+
+        $("#gallery .gallery-item").each(function () {
+          var $item = $(this);
+          var name = String($item.data("name") || "").toLowerCase();
+          var caption = String($item.data("caption") || "").toLowerCase();
+
+          if (!keyword || name.indexOf(keyword) !== -1 || caption.indexOf(keyword) !== -1) {
+            $item.show();
+            visibleCount++;
+          } else {
+            $item.hide();
+          }
+        });
+
+        if (visibleCount === 0) {
+          $("#galleryEmptyMsg").show();
+        } else {
+          $("#galleryEmptyMsg").hide();
+        }
+      });
+    })(jQuery);
+
+    // ---------- [확장 B] GPS 현재 위치 확인 및 장소별 거리 계산 ----------
+    (function ($) {
+      // 두 좌표 사이의 직선거리(m) 계산 (Haversine 공식)
+      function getDistanceMeters(lat1, lon1, lat2, lon2) {
+        var R = 6371000;
+        var dLat = (lat2 - lat1) * Math.PI / 180;
+        var dLon = (lon2 - lon1) * Math.PI / 180;
+        var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        var c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        return Math.round(R * c);
+      }
+
+      $(document).on("click", "#btnCheckGps", function () {
+        var $status = $("#gpsStatus");
+        if (!navigator.geolocation) {
+          $status.text("이 브라우저는 GPS 위치 기능을 지원하지 않습니다.");
+          return;
+        }
+        $status.text("현재 GPS 좌표를 확인하는 중입니다...");
+
+        navigator.geolocation.getCurrentPosition(
+          function (pos) {
+            var userLat = pos.coords.latitude;
+            var userLng = pos.coords.longitude;
+            $status.html(
+              "현재 위치: 위도 <strong>" + userLat.toFixed(5) + "</strong>, 경도 <strong>" + userLng.toFixed(5) + "</strong>"
+            );
+
+            $(".spot-card").each(function () {
+              var $card = $(this);
+              var targetLat = parseFloat($card.data("lat"));
+              var targetLng = parseFloat($card.data("lng"));
+              var dist = getDistanceMeters(userLat, userLng, targetLat, targetLng);
+              var distText = dist >= 1000 ? (dist / 1000).toFixed(2) + " km" : dist + " m";
+              $card.find(".spot-distance").text("현재 위치로부터 약 " + distText);
+            });
+          },
+          function () {
+            $status.text("위치 권한이 거부되었거나 GPS 신호를 가져올 수 없습니다. 브라우저 위치 권한을 허용해 주세요.");
+          },
+          { enableHighAccuracy: true, timeout: 8000 }
+        );
+      });
+    })(jQuery);
+  </script>
+</head>
+<body>
+
+  <!-- ========== 홈 ========== -->
+  <div data-role="page" id="home">
+    <div data-role="header" data-theme="b">
+      <h1>경복궁 문화유산 탐방 앱</h1>
+    </div>
+
+    <div role="main" class="ui-content">
+      <div class="hero">
+        <img src="imges/scene-01.jpg" alt="경복궁 근정전 전경 예시 이미지">
+        <div class="hero-caption">
+          <h2>서울의 궁궐, 모바일로 탐방하기</h2>
+          <p>이미지·영상·오디오 및 검색·GPS·QR 확장 실습</p>
+        </div>
+      </div>
+
+      <p class="lead">목록에서 탐방할 콘텐츠를 선택하세요. 모든 시각 자료는 교육용으로 제작된 예시 이미지입니다.</p>
+
+      <ul data-role="listview" class="menu-list">
+        <li><a href="#intro" data-transition="slide">1. 궁궐 소개</a></li>
+        <li><a href="#movie" data-transition="slide">2. 경복궁 영상</a></li>
+        <li><a href="#music1" data-transition="slide">3. 궁궐 테마 음악 ①</a></li>
+        <li><a href="#music2" data-transition="slide">4. 궁궐 테마 음악 ②</a></li>
+        <li><a href="#gallery" data-transition="slide">5. 경복궁 갤러리 (검색·필터)</a></li>
+        <li><a href="#guide" data-transition="slide">6. 현장 안내 (GPS·QR)</a></li>
+      </ul>
+    </div>
+
+    <div data-role="footer">
+      <p>경복궁 문화유산 탐방 · jQuery Mobile 확장 실습</p>
+    </div>
+  </div>
+
+  <!-- ========== 궁궐 소개 ========== -->
+  <div data-role="page" id="intro">
+    <div data-role="header" data-theme="a">
+      <a href="#home" data-rel="back" data-direction="reverse" data-icon="carat-l" data-iconpos="notext" class="ui-btn-left">홈으로</a>
+      <h1>궁궐 소개</h1>
+    </div>
+
+    <div role="main" class="ui-content">
+      <h2 class="intro-title">경복궁</h2>
+      <p class="intro-sub">조선의 법궁(法宮)으로 세워진 서울의 대표 궁궐입니다. 항목을 눌러 자세한 내용을 확인하세요.</p>
+
+      <div data-role="collapsible-set" data-inset="true">
+        <div data-role="collapsible" data-collapsed="false">
+          <h3>역사</h3>
+          <ul>
+            <li><strong>1395년</strong> 태조 이성계가 한양 천도 후 가장 먼저 지은 궁궐입니다.</li>
+            <li><strong>임진왜란</strong> 때 대부분의 건물이 불에 타 약 270년간 빈터로 남았습니다.</li>
+            <li><strong>1867년</strong> 고종 때 흥선대원군의 주도로 다시 지어졌습니다.</li>
+            <li>일제강점기에 많은 건물이 훼손되었고, 현재 복원 사업이 이어지고 있습니다.</li>
+          </ul>
+        </div>
+
+        <div data-role="collapsible">
+          <h3>건축물</h3>
+          <ul>
+            <li><strong>광화문</strong> 경복궁의 정문으로, 궁궐 남쪽에서 가장 먼저 만나는 문입니다.</li>
+            <li><strong>근정전</strong> 왕의 즉위식과 큰 행사가 열리던 정전으로, 국보로 지정되어 있습니다.</li>
+            <li><strong>경회루</strong> 연못 위에 세운 누각으로, 나라의 연회를 열던 곳입니다.</li>
+            <li><strong>향원정</strong> 연못 가운데 섬에 세운 정자로, 후원의 정취를 보여 줍니다.</li>
+          </ul>
+        </div>
+
+        <div data-role="collapsible">
+          <h3>관람 예절</h3>
+          <ul>
+            <li>건물 기둥, 담장, 석조물은 손으로 만지거나 기대지 않습니다.</li>
+            <li>지정된 관람 동선을 따르고, 출입 제한 구역에는 들어가지 않습니다.</li>
+            <li>다른 관람객을 위해 조용히 이야기하고 쓰레기는 되가져갑니다.</li>
+            <li>휴궁일과 관람 시간은 방문 전에 공식 안내에서 확인하세요.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div data-role="footer">
+      <p>경복궁 문화유산 탐방 · jQuery Mobile 확장 실습</p>
+    </div>
+  </div>
+
+  <!-- ========== 영상 ========== -->
+  <div data-role="page" id="movie">
+    <div data-role="header" data-theme="b">
+      <a href="#home" data-rel="back" data-direction="reverse" data-icon="carat-l" data-iconpos="notext" class="ui-btn-left">홈으로</a>
+      <h1>경복궁 영상</h1>
+    </div>
+
+    <div role="main" class="ui-content">
+      <h2 class="page-title">경복궁 영상 탐방</h2>
+      <p class="note-box">유튜브와 앱 영상으로 둘러보기</p>
+
+      <p class="section-label">유튜브 영상</p>
+      <div class="video-wrap">
+        <iframe data-youtube
+                src="https://www.youtube.com/embed/yZeNfaIK7Nw?enablejsapi=1&amp;rel=0"
+                title="경복궁 소개 영상"
+                allow="accelerometer; encrypted-media; gyroscope; picture-in-picture"
+                allowfullscreen></iframe>
+      </div>
+
+      <p class="section-label">경복궁 메인 영상</p>
+      <video class="local-video" controls preload="metadata" playsinline poster="imges/scene-04.jpg">
+        <source src="imges/kysong.mp4" type="video/mp4">
+        이 브라우저는 video 태그를 지원하지 않습니다.
+      </video>
+
+      <p class="caption">재생 버튼을 눌러 시작하세요. 다른 화면으로 이동하면 영상이 자동으로 멈춥니다.</p>
+      <a href="#media-help" data-rel="dialog" data-transition="slide" class="help-link">재생 안내 보기</a>
+
+      <div class="nav-row">
+        <a href="#home" data-transition="slide" data-direction="reverse" class="ui-btn ui-corner-all">이전 · 홈</a>
+        <a href="#music1" data-transition="slide" class="ui-btn ui-corner-all">다음 · 음악</a>
+      </div>
+    </div>
+
+    <div data-role="footer">
+      <p>경복궁 문화유산 탐방 · jQuery Mobile 확장 실습</p>
+    </div>
+  </div>
+
+  <!-- ========== 음악 1 ========== -->
+  <div data-role="page" id="music1">
+    <div data-role="header" data-theme="b">
+      <a href="#home" data-rel="back" data-direction="reverse" data-icon="carat-l" data-iconpos="notext" class="ui-btn-left">홈으로</a>
+      <h1>경복궁 음악 1</h1>
+    </div>
+
+    <div role="main" class="ui-content">
+      <h2 class="page-title">궁궐 테마 음악 ①</h2>
+      <p class="note-box">안예은(ANYEEUN) - 메롱해치</p>
+
+      <audio controls preload="none">
+        <source src="imges/[MV] 안예은(AHNYEEUN) - 메롱해치 (HAECHI).mp3" type="audio/mpeg">
+        이 브라우저는 audio 태그를 지원하지 않습니다.
+      </audio>
+
+      <img class="cover" src="imges/경회루.webp" alt="경회루와 연못을 표현한 예시 이미지">
+      <p class="caption">경복궁 관광 활성화 창작곡입니다.</p>
+      <a href="#media-help" data-rel="dialog" data-transition="slide" class="help-link">재생 안내 보기</a>
+
+      <div class="nav-row">
+        <a href="#home" data-transition="slide" data-direction="reverse" class="ui-btn ui-corner-all">이전 · 홈</a>
+        <a href="#music2" data-transition="slide" class="ui-btn ui-corner-all">다음 음악</a>
+      </div>
+    </div>
+
+    <div data-role="footer">
+      <p>경복궁 문화유산 탐방 · jQuery Mobile 확장 실습</p>
+    </div>
+  </div>
+
+  <!-- ========== 음악 2 ========== -->
+  <div data-role="page" id="music2">
+    <div data-role="header" data-theme="a">
+      <a href="#home" data-rel="back" data-direction="reverse" data-icon="carat-l" data-iconpos="notext" class="ui-btn-left">홈으로</a>
+      <h1>경복궁 음악 2</h1>
+    </div>
+
+    <div role="main" class="ui-content">
+      <h2 class="page-title">궁궐 테마 음악 ②</h2>
+      <p class="note-box">두 번째 교육용 연주곡</p>
+
+      <audio controls preload="none">
+        <source src="imges/palace-melody-2.mp3" type="audio/mpeg">
+        이 브라우저는 audio 태그를 지원하지 않습니다.
+      </audio>
+
+      <img class="cover" src="imges/scene-03.jpg" alt="궁궐 전각을 표현한 예시 이미지">
+      <p class="caption">실습을 위해 생성한 짧은 창작 연주곡입니다. 전통 음악 원곡을 사용하지 않았습니다.</p>
+      <a href="#media-help" data-rel="dialog" data-transition="slide" class="help-link">재생 안내 보기</a>
+
+      <div class="nav-row">
+        <a href="#music1" data-transition="slide" data-direction="reverse" class="ui-btn ui-corner-all">이전 음악</a>
+        <a href="#gallery" data-transition="slide" class="ui-btn ui-corner-all">다음 · 갤러리</a>
+      </div>
+    </div>
+
+    <div data-role="footer">
+      <p>경복궁 문화유산 탐방 · jQuery Mobile 확장 실습</p>
+    </div>
+  </div>
+
+  <!-- ========== 갤러리 (확장 A: 검색과 필터 포함) ========== -->
+  <div data-role="page" id="gallery">
+    <div data-role="header" data-theme="b">
+      <a href="#home" data-transition="slide" data-direction="reverse" class="ui-btn ui-btn-left ui-btn-inline ui-corner-all home-btn">홈</a>
+      <h1>경복궁 갤러리</h1>
+    </div>
+
+    <div role="main" class="ui-content">
+      <p class="gallery-lead">사진 이름을 검색해 필터링하거나, 사진을 선택해 큰 팝업으로 확인하세요.</p>
+
+      <!-- [확장 A] 실시간 검색 입력창 -->
+      <div class="search-box">
+        <input type="search" id="gallerySearch" placeholder="예: 광화문, 근정전, 경회루..." data-clear-btn="true">
+      </div>
+
+      <p id="galleryEmptyMsg" class="empty-msg" style="display:none;">검색어와 일치하는 경복궁 사진이 없습니다.</p>
+
+      <div class="gallery-grid">
+        <a href="imges/scene-01.jpg" class="gallery-item" data-ajax="false" data-name="광화문" data-caption="01 · 광화문">
+          <span class="gallery-thumb"><img src="imges/scene-01.jpg" alt="광화문 전경" loading="lazy"></span>
+          <span class="gallery-caption">01 · 광화문</span>
+        </a>
+        <a href="imges/scene-02.jpg" class="gallery-item" data-ajax="false" data-name="근정전" data-caption="02 · 근정전">
+          <span class="gallery-thumb"><img src="imges/scene-02.jpg" alt="근정전 전경" loading="lazy"></span>
+          <span class="gallery-caption">02 · 근정전</span>
+        </a>
+        <a href="imges/scene-03.jpg" class="gallery-item" data-ajax="false" data-name="경회루" data-caption="03 · 경회루">
+          <span class="gallery-thumb"><img src="imges/scene-03.jpg" alt="연못 위에 세운 경회루" loading="lazy"></span>
+          <span class="gallery-caption">03 · 경회루</span>
+        </a>
+        <a href="imges/scene-04.jpg" class="gallery-item" data-ajax="false" data-name="향원정" data-caption="04 · 향원정">
+          <span class="gallery-thumb"><img src="imges/scene-04.jpg" alt="향원정과 연못" loading="lazy"></span>
+          <span class="gallery-caption">04 · 향원정</span>
+        </a>
+        <a href="imges/scene-05.jpg" class="gallery-item" data-ajax="false" data-name="흥례문" data-caption="05 · 흥례문">
+          <span class="gallery-thumb"><img src="imges/scene-05.jpg" alt="흥례문" loading="lazy"></span>
+          <span class="gallery-caption">05 · 흥례문</span>
+        </a>
+        <a href="imges/scene-06.jpg" class="gallery-item" data-ajax="false" data-name="궁궐 담장" data-caption="06 · 궁궐 담장">
+          <span class="gallery-thumb"><img src="imges/scene-06.jpg" alt="궁궐 담장과 전각" loading="lazy"></span>
+          <span class="gallery-caption">06 · 궁궐 담장</span>
+        </a>
+        <a href="imges/scene-07.jpg" class="gallery-item" data-ajax="false" data-name="영제교" data-caption="07 · 영제교">
+          <span class="gallery-thumb"><img src="imges/scene-07.jpg" alt="영제교 일대" loading="lazy"></span>
+          <span class="gallery-caption">07 · 영제교</span>
+        </a>
+        <a href="imges/scene-08.jpg" class="gallery-item" data-ajax="false" data-name="자경전" data-caption="08 · 자경전">
+          <span class="gallery-thumb"><img src="imges/scene-08.jpg" alt="자경전" loading="lazy"></span>
+          <span class="gallery-caption">08 · 자경전</span>
+        </a>
+        <a href="imges/scene-09.jpg" class="gallery-item" data-ajax="false" data-name="교태전" data-caption="09 · 교태전">
+          <span class="gallery-thumb"><img src="imges/scene-09.jpg" alt="교태전" loading="lazy"></span>
+          <span class="gallery-caption">09 · 교태전</span>
+        </a>
+        <a href="imges/scene-10.jpg" class="gallery-item" data-ajax="false" data-name="수정전" data-caption="10 · 수정전">
+          <span class="gallery-thumb"><img src="imges/scene-10.jpg" alt="수정전" loading="lazy"></span>
+          <span class="gallery-caption">10 · 수정전</span>
+        </a>
+        <a href="imges/scene-11.jpg" class="gallery-item" data-ajax="false" data-name="건청궁" data-caption="11 · 건청궁">
+          <span class="gallery-thumb"><img src="imges/scene-11.jpg" alt="건청궁" loading="lazy"></span>
+          <span class="gallery-caption">11 · 건청궁</span>
+        </a>
+        <a href="imges/scene-12.jpg" class="gallery-item" data-ajax="false" data-name="집옥재" data-caption="12 · 집옥재">
+          <span class="gallery-thumb"><img src="imges/scene-12.jpg" alt="집옥재" loading="lazy"></span>
+          <span class="gallery-caption">12 · 집옥재</span>
+        </a>
+      </div>
+    </div>
+
+    <div data-role="footer">
+      <p>경복궁 문화유산 탐방 · jQuery Mobile 확장 실습</p>
+    </div>
+
+    <!-- 사진 확대 팝업 (단일 유지) -->
+    <div data-role="popup" id="photoPopup" data-overlay-theme="b" data-theme="none"
+         data-corners="false" data-position-to="window" data-transition="fade">
+      <a href="#" data-rel="back" class="ui-btn ui-corner-all ui-shadow ui-btn-b ui-icon-delete ui-btn-icon-notext ui-btn-right">닫기</a>
+      <div class="popup-body">
+        <img class="popup-img" alt="">
+        <p class="popup-caption"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== [확장 B] 현장 안내 (GPS · QR 코드) ========== -->
+  <div data-role="page" id="guide">
+    <div data-role="header" data-theme="b">
+      <a href="#home" data-transition="slide" data-direction="reverse" class="ui-btn ui-btn-left ui-btn-inline ui-corner-all home-btn">홈</a>
+      <h1>GPS · QR 현장 안내</h1>
+    </div>
+
+    <div role="main" class="ui-content">
+      <h2 class="page-title">문화유산 위치 및 QR 안내</h2>
+      <p class="note-box">현재 내 위치(GPS)와의 거리를 계산하고, 각 전각의 공식 안내 QR 코드를 확인하세요.</p>
+
+      <button type="button" id="btnCheckGps" class="ui-btn ui-corner-all gps-btn">내 현재 위치(GPS)로 거리 계산하기</button>
+      <p id="gpsStatus" class="gps-status">버튼을 누르면 현재 GPS 좌표와 전각까지의 직선거리를 표시합니다.</p>
+
+      <!-- 장소 1: 광화문 -->
+      <div class="spot-card" data-lat="37.5759" data-lng="126.9768">
+        <div class="spot-info">
+          <h3>01 · 광화문 (정문)</h3>
+          <p class="spot-coord">공식 기준 좌표: 위도 37.5759 / 경도 126.9768</p>
+          <p class="spot-distance">거리 측정 대기 중</p>
+          <a href="https://royal.khs.go.kr/ROYAL/contents/R101010000.do" target="_blank" rel="noopener" class="spot-link">국가유산청 경복궁 안내 열기 ↗</a>
+        </div>
+        <div class="spot-qr">
+          <img src="https://api.qrserver.com/v1/create-qr-code/?size=110x110&data=https://royal.khs.go.kr/ROYAL/contents/R101010000.do" alt="광화문 공식 안내 QR 코드">
+          <span>안내 QR</span>
+        </div>
+      </div>
+
+      <!-- 장소 2: 근정전 -->
+      <div class="spot-card" data-lat="37.5786" data-lng="126.9770">
+        <div class="spot-info">
+          <h3>02 · 근정전 (정전 · 국보)</h3>
+          <p class="spot-coord">공식 기준 좌표: 위도 37.5786 / 경도 126.9770</p>
+          <p class="spot-distance">거리 측정 대기 중</p>
+          <a href="https://royal.khs.go.kr/ROYAL/contents/R101020000.do" target="_blank" rel="noopener" class="spot-link">궁능유적본부 관람 안내 열기 ↗</a>
+        </div>
+        <div class="spot-qr">
+          <img src="https://api.qrserver.com/v1/create-qr-code/?size=110x110&data=https://royal.khs.go.kr/ROYAL/contents/R101020000.do" alt="근정전 공식 안내 QR 코드">
+          <span>안내 QR</span>
+        </div>
+      </div>
+
+      <!-- 장소 3: 경회루 -->
+      <div class="spot-card" data-lat="37.5797" data-lng="126.9759">
+        <div class="spot-info">
+          <h3>03 · 경회루 (연회 누각 · 국보)</h3>
+          <p class="spot-coord">공식 기준 좌표: 위도 37.5797 / 경도 126.9759</p>
+          <p class="spot-distance">거리 측정 대기 중</p>
+          <a href="https://royal.khs.go.kr/ROYAL/contents/R101030000.do" target="_blank" rel="noopener" class="spot-link">경복궁 전각 해설 열기 ↗</a>
+        </div>
+        <div class="spot-qr">
+          <img src="https://api.qrserver.com/v1/create-qr-code/?size=110x110&data=https://royal.khs.go.kr/ROYAL/contents/R101030000.do" alt="경회루 공식 안내 QR 코드">
+          <span>안내 QR</span>
+        </div>
+      </div>
+
+      <!-- 장소 4: 향원정 -->
+      <div class="spot-card" data-lat="37.5825" data-lng="126.9770">
+        <div class="spot-info">
+          <h3>04 · 향원정 (후원 정자 · 보물)</h3>
+          <p class="spot-coord">공식 기준 좌표: 위도 37.5825 / 경도 126.9770</p>
+          <p class="spot-distance">거리 측정 대기 중</p>
+          <a href="https://www.heritage.go.kr" target="_blank" rel="noopener" class="spot-link">국가유산포털 상세 정보 열기 ↗</a>
+        </div>
+        <div class="spot-qr">
+          <img src="https://api.qrserver.com/v1/create-qr-code/?size=110x110&data=https://www.heritage.go.kr" alt="향원정 국가유산포털 QR 코드">
+          <span>안내 QR</span>
+        </div>
+      </div>
+
+      <p class="caption">※ 실제 현장 방문 시 상세 좌표 및 관람 동선은 국가유산청 궁능유적본부 공식 자료를 확인하세요.</p>
+    </div>
+
+    <div data-role="footer">
+      <p>경복궁 문화유산 탐방 · jQuery Mobile 확장 실습</p>
+    </div>
+  </div>
+
+  <!-- ========== 재생 안내 (dialog) ========== -->
+  <div data-role="page" id="media-help">
+    <div data-role="header" data-theme="b">
+      <h1>재생 안내</h1>
+    </div>
+
+    <div role="main" class="ui-content">
+      <ul>
+        <li>모바일 브라우저는 소리가 나는 미디어를 자동으로 재생하지 않습니다. 재생 버튼을 직접 눌러 주세요.</li>
+        <li>다른 화면으로 이동하거나 이 안내를 열면 재생 중인 영상과 음악이 자동으로 멈춥니다.</li>
+        <li>영상과 음악은 한 번에 하나만 재생됩니다.</li>
+      </ul>
+      <a href="#" data-rel="back" class="ui-btn ui-corner-all">닫기</a>
+    </div>
+  </div>
+
+</body>
+</html>
